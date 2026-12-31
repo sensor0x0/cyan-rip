@@ -23,6 +23,13 @@ playwright install firefox
 python main.py
 ```
 
+Or pass a URL and flags directly for headless runs (does not overwrite `settings.json`):
+
+```bash
+python main.py <url> --codec opus -o ./music --no-retry
+python main.py --help
+```
+
 - Amazon Music: track, album, or playlist URLs
 - Spotify: track, album, or playlist URLs (`spotify.link` and `spotify:` URIs too)
 - YouTube Music: track, album (`browse/MPREb_...` or `playlist?list=OLAK5uy_...`), or playlist URLs

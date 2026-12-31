@@ -188,7 +188,7 @@ def download_song(url: str, output_dir: Path | None = None, *, multi_file: bool 
 
 
 def _is_interactive() -> bool:
-    return bool(sys.stdin and sys.stdin.isatty())
+    return bool(config.get("interactive_retry") and sys.stdin and sys.stdin.isatty())
 
 
 def prompt_manual_single_url(label: str) -> str | None:

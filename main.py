@@ -1,12 +1,24 @@
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import questionary
+import typer
 from rich.console import Console
 
 import config
+from helpers import detect_source
 from sources import amazon_music, spotify, youtube_music
 
 console = Console()
+app = typer.Typer(add_completion=False)
+
+SOURCES = {
+    "amazon": amazon_music,
+    "spotify": spotify,
+    "ytm": youtube_music,
+}
 
 CYAN_CHOICES = {
     "region": ("Region", ["AUTO", "GB", "AU", "IN", "JP"]),
@@ -130,43 +142,116 @@ def configure_settings() -> None:
         config.save_settings(settings)
 
 
-def main() -> None:
+def _interactive_menu() -> None:
+    while True:
+        source = questionary.select(
+            "Choose your platform:",
+            choices=[
+                questionary.Choice("Amazon Music", value=amazon_music),
+                questionary.Choice("Spotify", value=spotify),
+                questionary.Choice("YouTube Music", value=youtube_music),
+                questionary.Choice("Settings", value="settings"),
+                questionary.Choice("Exit", value="exit"),
+            ],
+        ).ask()
+        if not source or source == "exit":
+            return
+        if source == "settings":
+            configure_settings()
+            continue
+
+        action = questionary.select(
+            "What are you downloading?",
+            choices=[
+                questionary.Choice("Single / Album", value=source.download_single),
+                questionary.Choice("Playlist", value=source.download_playlist),
+            ],
+        ).ask()
+        if not action:
+            continue
+
+        url = (questionary.text("Enter URL:").ask() or "").strip()
+        if url:
+            action(url)
+            return
+
+
+@app.command()
+def cli(
+    url: str | None = typer.Argument(None, help="Track, album, or playlist URL. Omit for menu."),
+    playlist: bool = typer.Option(False, "--playlist", help="Treat URL as a playlist."),
+    single: bool = typer.Option(False, "--single", help="Treat URL as a single or album."),
+    out: Path | None = typer.Option(None, "-o", "--out", help="Output directory."),
+    domain: str | None = typer.Option(None, "--domain", help="Amazon Music domain."),
+    codec: str | None = typer.Option(None, "--codec", help="flac, opus, ec-3, mha1, mhm1."),
+    quality: str | None = typer.Option(None, "--quality", help="FLAC quality: best, cd."),
+    region: str | None = typer.Option(None, "--region", help="AUTO, GB, AU, IN, JP."),
+    lyrics: str | None = typer.Option(None, "--lyrics", help=".lrc file: synced, unsynced, off."),
+    embed_lyrics: str | None = typer.Option(None, "--embed-lyrics", help="synced, unsynced, off."),
+    fallback: bool | None = typer.Option(None, "--fallback/--no-fallback", help="Format fallback."),
+    match_concurrency: int | None = typer.Option(None, "--match-concurrency", min=1, help="Search tabs."),
+    download_concurrency: int | None = typer.Option(None, "--download-concurrency", min=1, help="Download tabs."),
+    settle_ms: int | None = typer.Option(None, "--settle-ms", min=0, help="Settle wait in ms."),
+    headless: bool | None = typer.Option(None, "--headless/--no-headless", help="Run browser headless."),
+    no_retry: bool = typer.Option(False, "--no-retry", help="Skip manual URL retry prompts."),
+) -> None:
+    if playlist and single:
+        console.print("[red]Error:[/red] Cannot use --playlist and --single together.")
+        raise typer.Exit(code=1)
+
+    overrides: dict[str, Any] = {}
+    if out is not None:
+        overrides["downloads_dir"] = str(out.expanduser().resolve())
+    if domain is not None:
+        overrides["amazon_domain"] = domain
+    if match_concurrency is not None:
+        overrides["match_concurrency"] = match_concurrency
+    if download_concurrency is not None:
+        overrides["download_concurrency"] = download_concurrency
+    if settle_ms is not None:
+        overrides["download_settle_ms"] = settle_ms
+    if headless is not None:
+        overrides["headless"] = headless
+    if no_retry:
+        overrides["interactive_retry"] = False
+
+    cyan_overrides = {
+        k: v
+        for k, v in {
+            "codec": codec,
+            "flacQuality": quality,
+            "region": region,
+            "sidecarLyrics": lyrics,
+            "embeddedLyrics": embed_lyrics,
+            "formatFallback": fallback,
+        }.items()
+        if v is not None
+    }
+    if cyan_overrides:
+        overrides["cyan_settings"] = cyan_overrides
+
     try:
-        while True:
-            source = questionary.select(
-                "Choose your platform:",
-                choices=[
-                    questionary.Choice("Amazon Music", value=amazon_music),
-                    questionary.Choice("Spotify", value=spotify),
-                    questionary.Choice("YouTube Music", value=youtube_music),
-                    questionary.Choice("Settings", value="settings"),
-                    questionary.Choice("Exit", value="exit"),
-                ],
-            ).ask()
-            if not source or source == "exit":
+        with config.override_settings(overrides):
+            if url is None:
+                _interactive_menu()
                 return
-            if source == "settings":
-                configure_settings()
-                continue
-
-            action = questionary.select(
-                "What are you downloading?",
-                choices=[
-                    questionary.Choice("Single / Album", value=source.download_single),
-                    questionary.Choice("Playlist", value=source.download_playlist),
-                ],
-            ).ask()
-            if not action:
-                continue
-
-            url = (questionary.text("Enter URL:").ask() or "").strip()
-            if url:
-                action(url)
-                return
+            force = "playlist" if playlist else ("single" if single else None)
+            platform, kind = detect_source(url, force=force)
+            source = SOURCES[platform]
+            if kind == "playlist":
+                source.download_playlist(url.strip())
+            else:
+                source.download_single(url.strip())
     except KeyboardInterrupt:
         console.print("\n[yellow]Cancelled.[/yellow]")
+        raise typer.Exit(code=130)
     except (ValueError, RuntimeError) as exc:
         console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(code=1)
+
+
+def main() -> None:
+    app()
 
 
 if __name__ == "__main__":

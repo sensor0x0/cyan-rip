@@ -10,7 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import config
 import cyan
 import helpers
+import main as cli_main
 from sources import amazon_music, spotify, youtube_music
+from typer.testing import CliRunner
 
 
 def _wrap_next_data(entity: dict) -> str:
@@ -73,6 +75,17 @@ class ConfigTests(unittest.TestCase):
             self.assertFalse(cyan_cfg["saveToDisk"])
             self.assertEqual(cyan_cfg["codec"], "opus")
             self.assertEqual(cyan_cfg["lyricsMode"], "sidecar")
+
+    def test_override_settings_does_not_persist(self) -> None:
+        with patch.object(config, "SETTINGS_FILE", self.settings_path):
+            with config.override_settings({"match_concurrency": 5, "interactive_retry": False, "cyan_settings": {"codec": "opus"}}):
+                self.assertEqual(config.get("match_concurrency"), 5)
+                self.assertFalse(config.get("interactive_retry"))
+                self.assertEqual(config.get_cyan_settings()["codec"], "opus")
+            self.assertEqual(config.get("match_concurrency"), 3)
+            self.assertTrue(config.get("interactive_retry"))
+            self.assertEqual(config.get_cyan_settings(), {})
+            self.assertFalse(self.settings_path.exists())
 
 
 class TextAndScoringTests(unittest.TestCase):
@@ -421,6 +434,53 @@ class CyanAndSourcesTests(unittest.TestCase):
             ) as mock_pipe, patch.object(config, "get", return_value=dl_dir):
                 youtube_music.download_playlist("https://music.youtube.com/playlist?list=PL123")
             self.assertEqual(mock_pipe.call_args.kwargs["output_dir"], dl_dir / "YTM Mix")
+
+
+class CliAndDetectTests(unittest.TestCase):
+    def test_detect_source(self) -> None:
+        self.assertEqual(helpers.detect_source("https://music.amazon.co.uk/tracks/B000000010"), ("amazon", "single"))
+        self.assertEqual(helpers.detect_source("https://music.amazon.com/playlists/B012345678"), ("amazon", "playlist"))
+        self.assertEqual(helpers.detect_source("https://open.spotify.com/track/abc123"), ("spotify", "single"))
+        self.assertEqual(helpers.detect_source("spotify:playlist:abc123"), ("spotify", "playlist"))
+        self.assertEqual(helpers.detect_source("https://music.youtube.com/watch?v=abc&list=PL1"), ("ytm", "single"))
+        self.assertEqual(helpers.detect_source("https://music.youtube.com/watch?v=abc&list=PL1", force="playlist"), ("ytm", "playlist"))
+        self.assertEqual(helpers.detect_source("https://music.youtube.com/playlist?list=OLAK5uy_abc"), ("ytm", "single"))
+        with self.assertRaises(ValueError):
+            helpers.detect_source("https://example.com/nope")
+
+    def test_typer_cli_flags_and_errors(self) -> None:
+        runner = CliRunner()
+        help_res = runner.invoke(cli_main.app, ["--help"])
+        self.assertEqual(help_res.exit_code, 0)
+        self.assertIn("--codec", help_res.output)
+        self.assertIn("--no-retry", help_res.output)
+
+        bad_combo = runner.invoke(cli_main.app, ["https://open.spotify.com/track/123", "--playlist", "--single"])
+        self.assertEqual(bad_combo.exit_code, 1)
+
+        bad_url = runner.invoke(cli_main.app, ["https://example.com/nope"])
+        self.assertEqual(bad_url.exit_code, 1)
+
+        seen: dict = {}
+
+        def fake_dl_playlist(url: str) -> None:
+            seen["url"] = url
+            seen["codec"] = config.get_cyan_settings()["codec"]
+            seen["retry"] = config.get("interactive_retry")
+            seen["out"] = config.get("downloads_dir")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            youtube_music, "download_playlist", side_effect=fake_dl_playlist
+        ):
+            res = runner.invoke(
+                cli_main.app,
+                ["https://music.youtube.com/playlist?list=PL123", "--codec", "opus", "-o", tmp, "--no-retry"],
+            )
+        self.assertEqual(res.exit_code, 0)
+        self.assertEqual(seen["url"], "https://music.youtube.com/playlist?list=PL123")
+        self.assertEqual(seen["codec"], "opus")
+        self.assertFalse(seen["retry"])
+        self.assertEqual(seen["out"], Path(tmp).resolve())
 
 
 if __name__ == "__main__":

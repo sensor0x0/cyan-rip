@@ -725,3 +725,27 @@ def get_ytm_playlist(url: str, yt: YTMusic | None = None) -> Playlist:
             )
         )
     return Playlist(name=name, tracks=tracks, source_url=url)
+
+
+def detect_source(url: str, *, force: str | None = None) -> tuple[str, str]:
+    raw = url.strip()
+    if not raw:
+        raise ValueError("URL is empty.")
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower()
+
+    if raw.startswith("spotify:") or host in {"open.spotify.com", "spotify.link", "spoti.fi"}:
+        parsed_kind, _ = parse_spotify_url(raw)
+        kind = "playlist" if parsed_kind == "playlist" else "single"
+        return "spotify", force or kind
+
+    if host.startswith("music.amazon."):
+        kind = "playlist" if ("/playlists/" in parsed.path or "/user-playlists/" in parsed.path) else "single"
+        return "amazon", force or kind
+
+    if host in {"music.youtube.com", "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}:
+        parsed_kind, _ = parse_ytm_url(raw, prefer=force or "single")
+        kind = "playlist" if parsed_kind == "playlist" else "single"
+        return "ytm", force or kind
+
+    raise ValueError(f"Unsupported URL: {url}")

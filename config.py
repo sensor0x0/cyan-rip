@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +19,32 @@ DEFAULTS: dict[str, Any] = {
     "match_concurrency": 3,
     "download_concurrency": 2,
     "download_settle_ms": 3000,
+    "interactive_retry": True,
     # Empty by default so cyan-dl loads its own defaults until overridden.
     "cyan_settings": {},
 }
+
+_overrides: dict[str, Any] = {}
+
+
+@contextmanager
+def override_settings(overrides: dict[str, Any]) -> Iterator[None]:
+    global _overrides
+    prev = _overrides
+    merged = dict(prev)
+    merged_cyan = dict(prev.get("cyan_settings") or {})
+    for k, v in overrides.items():
+        if k == "cyan_settings" and isinstance(v, dict):
+            merged_cyan.update(v)
+        else:
+            merged[k] = v
+    if merged_cyan:
+        merged["cyan_settings"] = merged_cyan
+    _overrides = merged
+    try:
+        yield
+    finally:
+        _overrides = prev
 
 _INT_MINS = {
     "match_concurrency": 1,
@@ -70,6 +95,13 @@ def load_settings() -> dict[str, Any]:
                     data[k] = v
             if isinstance(raw_cyan, dict):
                 data["cyan_settings"] = dict(raw_cyan)
+
+    if _overrides:
+        for k, v in _overrides.items():
+            if k == "cyan_settings" and isinstance(v, dict):
+                data["cyan_settings"] = {**data["cyan_settings"], **v}
+            elif k in DEFAULTS:
+                data[k] = v
 
     data["amazon_domain"] = normalize_domain(str(data.get("amazon_domain") or ""))
     for key, minimum in _INT_MINS.items():
