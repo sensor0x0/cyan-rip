@@ -49,3 +49,7 @@ Until you override a cyan-dl option, `localStorage` is left untouched so cyan-dl
 - Turn off `Lyrics file (.lrc)` in Settings to skip `.lrc` downloads and the extra per-track wait.
 - `saveToDisk` is forced `false` inside Playwright because Firefox headless downloads do not use the File System Access API.
 - If Amazon Music throws a CAPTCHA, lower `match_concurrency` or turn off `Headless` in Settings.
+
+## Contributing
+
+Site updates can break selectors or metadata lookups. If something breaks, open an issue or a PR; see [CONTRIBUTING.md](CONTRIBUTING.md) for where things live.
