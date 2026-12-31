@@ -727,6 +727,15 @@ def get_ytm_playlist(url: str, yt: YTMusic | None = None) -> Playlist:
     return Playlist(name=name, tracks=tracks, source_url=url)
 
 
+def is_ambiguous_ytm_url(url: str) -> bool:
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    if host not in {"music.youtube.com", "youtube.com", "www.youtube.com", "m.youtube.com"}:
+        return False
+    query = parse_qs(parsed.query)
+    return bool(query.get("v") and query.get("list"))
+
+
 def detect_source(url: str, *, force: str | None = None) -> tuple[str, str]:
     raw = url.strip()
     if not raw:

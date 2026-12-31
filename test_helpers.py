@@ -448,6 +448,38 @@ class CliAndDetectTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             helpers.detect_source("https://example.com/nope")
 
+    def test_is_ambiguous_ytm_url(self) -> None:
+        self.assertTrue(helpers.is_ambiguous_ytm_url("https://music.youtube.com/watch?v=abc&list=PL1"))
+        self.assertFalse(helpers.is_ambiguous_ytm_url("https://music.youtube.com/watch?v=abc"))
+        self.assertFalse(helpers.is_ambiguous_ytm_url("https://music.youtube.com/playlist?list=PL1"))
+        self.assertFalse(helpers.is_ambiguous_ytm_url("https://open.spotify.com/track/abc123"))
+
+    def test_interactive_menu_autodetect_and_ambiguous_prompt(self) -> None:
+        with patch.object(
+            cli_main.questionary, "select", return_value=MagicMock(ask=MagicMock(return_value="download"))
+        ) as mock_select, patch.object(
+            cli_main.questionary,
+            "text",
+            return_value=MagicMock(ask=MagicMock(return_value="https://open.spotify.com/track/abc123")),
+        ), patch.object(spotify, "download_single") as mock_single:
+            cli_main._interactive_menu()
+        self.assertEqual(mock_select.call_count, 1)
+        mock_single.assert_called_once_with("https://open.spotify.com/track/abc123")
+
+        select_answers = ["download", "playlist"]
+        with patch.object(
+            cli_main.questionary,
+            "select",
+            side_effect=lambda *a, **kw: MagicMock(ask=MagicMock(return_value=select_answers.pop(0))),
+        ) as mock_select2, patch.object(
+            cli_main.questionary,
+            "text",
+            return_value=MagicMock(ask=MagicMock(return_value="https://music.youtube.com/watch?v=abc&list=PL1")),
+        ), patch.object(youtube_music, "download_playlist") as mock_pl:
+            cli_main._interactive_menu()
+        self.assertEqual(mock_select2.call_count, 2)
+        mock_pl.assert_called_once_with("https://music.youtube.com/watch?v=abc&list=PL1")
+
     def test_typer_cli_flags_and_errors(self) -> None:
         runner = CliRunner()
         help_res = runner.invoke(cli_main.app, ["--help"])

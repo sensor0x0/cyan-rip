@@ -34,6 +34,8 @@ python main.py --help
 - Spotify: track, album, or playlist URLs (`spotify.link` and `spotify:` URIs too)
 - YouTube Music: track, album (`browse/MPREb_...` or `playlist?list=OLAK5uy_...`), or playlist URLs
 
+Platform and single/playlist are auto-detected from the URL. Mixed YouTube `watch?v=...&list=...` links prompt once.
+
 Tracks go to `downloads/`. Albums and playlists go to `downloads/<name>/`. Unmatched or failed tracks can be entered manually at the end of a playlist run.
 
 ## Settings

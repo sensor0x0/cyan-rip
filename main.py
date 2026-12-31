@@ -8,7 +8,7 @@ import typer
 from rich.console import Console
 
 import config
-from helpers import detect_source
+from helpers import detect_source, is_ambiguous_ytm_url
 from sources import amazon_music, spotify, youtube_music
 
 console = Console()
@@ -142,38 +142,49 @@ def configure_settings() -> None:
         config.save_settings(settings)
 
 
+def _run_url(url: str, *, force: str | None = None) -> None:
+    platform, kind = detect_source(url, force=force)
+    source = SOURCES[platform]
+    if kind == "playlist":
+        source.download_playlist(url)
+    else:
+        source.download_single(url)
+
+
 def _interactive_menu() -> None:
     while True:
-        source = questionary.select(
-            "Choose your platform:",
+        choice = questionary.select(
+            "cyan-rip:",
             choices=[
-                questionary.Choice("Amazon Music", value=amazon_music),
-                questionary.Choice("Spotify", value=spotify),
-                questionary.Choice("YouTube Music", value=youtube_music),
+                questionary.Choice("Download", value="download"),
                 questionary.Choice("Settings", value="settings"),
                 questionary.Choice("Exit", value="exit"),
             ],
         ).ask()
-        if not source or source == "exit":
+        if not choice or choice == "exit":
             return
-        if source == "settings":
+        if choice == "settings":
             configure_settings()
             continue
 
-        action = questionary.select(
-            "What are you downloading?",
-            choices=[
-                questionary.Choice("Single / Album", value=source.download_single),
-                questionary.Choice("Playlist", value=source.download_playlist),
-            ],
-        ).ask()
-        if not action:
+        url = (questionary.text("Enter URL:").ask() or "").strip()
+        if not url:
             continue
 
-        url = (questionary.text("Enter URL:").ask() or "").strip()
-        if url:
-            action(url)
-            return
+        force = None
+        if is_ambiguous_ytm_url(url):
+            force = questionary.select(
+                "Download track or playlist?",
+                choices=[
+                    questionary.Choice("Track", value="single"),
+                    questionary.Choice("Playlist", value="playlist"),
+                ],
+            ).ask()
+            if not force:
+                continue
+
+        _run_url(url, force=force)
+        return
 
 
 @app.command()
@@ -236,12 +247,7 @@ def cli(
                 _interactive_menu()
                 return
             force = "playlist" if playlist else ("single" if single else None)
-            platform, kind = detect_source(url, force=force)
-            source = SOURCES[platform]
-            if kind == "playlist":
-                source.download_playlist(url.strip())
-            else:
-                source.download_single(url.strip())
+            _run_url(url.strip(), force=force)
     except KeyboardInterrupt:
         console.print("\n[yellow]Cancelled.[/yellow]")
         raise typer.Exit(code=130)
